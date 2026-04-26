@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Witness - 4x4 Triangle with Answer</title>
+<style>
+    body {
+        background-color: #1a1a1a;
+        color: #fff;
+        font-family: sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        margin-top: 40px;
+    }
+    #game-container {
+        position: relative;
+        width: 400px;
+        height: 400px;
+        background-color: #2a2a2a;
+        border-radius: 10px;
+        box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        margin-bottom: 20px;
+    }
+    .cell {
+        position: absolute;
+        width: 80px;
+        height: 80px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        color: #ff9900;
+        font-size: 14px;
+        pointer-events: none;
+    }
+    .edge {
+        position: absolute;
+        background-color: #444;
+        pointer-events: none;
+        transition: background-color 0.2s, box-shadow 0.2s;
+        z-index: 2;
+    }
+    .edge.h { width: 80px; height: 12px; transform: translateY(-50%); border-radius: 6px; }
+    .edge.v { width: 12px; height: 80px; transform: translateX(-50%); border-radius: 6px; }
+    
+    /* プレイヤーの線 */
+    .edge.active { background-color: #fff; box-shadow: 0 0 8px #fff; z-index: 4; }
+    /* 正解のヒント線 */
+    .edge.ans-active { background-color: rgba(59, 130, 246, 0.4); z-index: 3; }
+    
+    .node {
+        position: absolute;
+        width: 24px;
+        height: 24px;
+        background-color: #444;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        cursor: pointer;
+        z-index: 10;
+        transition: background-color 0.2s;
+    }
+    .node:hover { background-color: #666; }
+    .node.start { width: 36px; height: 36px; background-color: #555; }
+    .node.end { border-radius: 4px; width: 24px; height: 24px; background-color: #555; }
+    .node.active { background-color: #fff; box-shadow: 0 0 8px #fff; }
+    
+    #message {
+        font-size: 18px;
+        font-weight: bold;
+        min-height: 25px;
+        margin-bottom: 10px;
+    }
+    .controls {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        justify-content: center;
+    }
+    button {
+        padding: 10px 15px;
+        font-size: 14px;
+        background-color: #444;
+        color: #fff;
+        border: none;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+    button:hover { background-color: #666; }
+    .btn-blue { background-color: #3b82f6; }
+    .btn-green { background-color: #10b981; }
+</style>
+</head>
+<body>
+
+    <h2></h2>
+    <div id="message"></div>
+    <div id="game-container"></div>
+    
+    <div class="controls">
+        <button onclick="resetPath()">線をやり直す</button>
+        <button class="btn-blue" onclick="toggleAnswer()">答えを見る/隠す</button>
+        <button class="btn-green" onclick="startNewGame()">新しい問題</button>
+    </div>
+
+<script>
+    const gridSize = 4;
+    const cellSize = 80;
+    const offset = 40;
+
+    let path = [];
+    let activeEdges = new Set();
+    let correctEdges = new Set(); // システムが作った正解の線
+    let triangleData = {};
+    let isGameOver = false;
+    let showingAnswer = false;
+
+    const startNodeId = `n-0-${gridSize}`;
+    const endNodeId = `n-${gridSize}-0`;
+
+    // 1. 正解ルートと問題をランダム生成
+    function generatePuzzleData() {
+        let found = false;
+        while (!found) {
+            let visited = new Set([startNodeId]);
+            correctEdges = new Set();
+            let pathFound = false;
+
+            function dfs(x, y) {
+                if (x === gridSize && y === 0) { pathFound = true; return; }
+                let dirs = [{dx:0, dy:-1}, {dx:0, dy:1}, {dx:-1, dy:0}, {dx:1, dy:0}].sort(() => Math.random() - 0.5);
+                for (let d of dirs) {
+                    let nx = x + d.dx, ny = y + d.dy;
+                    let nid = `n-${nx}-${ny}`;
+                    if (nx >= 0 && nx <= gridSize && ny >= 0 && ny <= gridSize && !visited.has(nid)) {
+                        visited.add(nid);
+                        correctEdges.add(getEdgeId(`n-${x}-${y}`, nid));
+                        dfs(nx, ny);
+                        if (pathFound) return;
+                        visited.delete(nid);
+                        correctEdges.delete(getEdgeId(`n-${x}-${y}`, nid));
+                    }
+                }
+            }
+            dfs(0, gridSize);
+            if (pathFound) found = true;
+        }
+
+        triangleData = {};
+        for(let y=0; y<gridSize; y++) {
+            for(let x=0; x<gridSize; x++) {
+                let cellEdges = [`h-${x}-${y}`, `h-${x}-${y+1}`, `v-${x}-${y}`, `v-${x+1}-${y}`];
+                let count = cellEdges.filter(e => correctEdges.has(e)).length;
+                if (count > 0 && count < 4 && Math.random() < 0.7) {
+                    triangleData[`c-${x}-${y}`] = count;
+                }
+            }
+        }
+    }
+
+    // 2. 描画
+    function initBoard() {
+        const board = document.getElementById('game-container');
+        board.innerHTML = '';
+        showingAnswer = false;
+
+        // セル
+        for(let y=0; y<gridSize; y++) {
+            for(let x=0; x<gridSize; x++) {
+                let cell = document.createElement('div');
+                cell.className = 'cell';
+                cell.id = `c-${x}-${y}`;
+                cell.style.left = (offset + x*cellSize) + 'px';
+                cell.style.top = (offset + y*cellSize) + 'px';
+                let count = triangleData[cell.id] || 0;
+                cell.innerHTML = '▲'.repeat(count);
+                board.appendChild(cell);
+            }
+        }
+        // エッジ
+        for(let y=0; y<=gridSize; y++) {
+            for(let x=0; x<gridSize; x++) createEdge(board, `h-${x}-${y}`, offset+x*cellSize, offset+y*cellSize, 'h');
+        }
+        for(let y=0; y<gridSize; y++) {
+            for(let x=0; x<=gridSize; x++) createEdge(board, `v-${x}-${y}`, offset+x*cellSize, offset+y*cellSize, 'v');
+        }
+        // ノード
+        for(let y=0; y<=gridSize; y++) {
+            for(let x=0; x<=gridSize; x++) {
+                let node = document.createElement('div');
+                node.className = 'node' + ( `n-${x}-${y}`===startNodeId?' start': ( `n-${x}-${y}`===endNodeId?' end':'') );
+                node.id = `n-${x}-${y}`;
+                node.style.left = (offset + x*cellSize) + 'px';
+                node.style.top = (offset + y*cellSize) + 'px';
+                node.onclick = () => handleNodeClick(x, y);
+                board.appendChild(node);
+            }
+        }
+    }
+
+    function createEdge(parent, id, l, t, type) {
+        let e = document.createElement('div');
+        e.className = `edge ${type}`;
+        e.id = id;
+        e.style.left = l + 'px'; e.style.top = t + 'px';
+        parent.appendChild(e);
+    }
+
+    // 3. 操作・判定
+    function handleNodeClick(x, y) {
+        if(isGameOver) return;
+        let id = `n-${x}-${y}`;
+        clearJudgeStyles();
+
+        if(path.length === 0) {
+            if(id === startNodeId) { path.push(id); document.getElementById(id).classList.add('active'); }
+            return;
+        }
+
+        let lastId = path[path.length - 1];
+        if(id === lastId) return;
+
+        if(path.length > 1 && id === path[path.length - 2]) {
+            let removed = path.pop();
+            document.getElementById(removed).classList.remove('active');
+            let eid = getEdgeId(id, removed);
+            document.getElementById(eid).classList.remove('active');
+            activeEdges.delete(eid);
+            return;
+        }
+
+        let [lx, ly] = lastId.split('-').slice(1).map(Number);
+        if(Math.abs(lx - x) + Math.abs(ly - y) === 1 && !path.includes(id)) {
+            let eid = getEdgeId(lastId, id);
+            path.push(id);
+            document.getElementById(id).classList.add('active');
+            document.getElementById(eid).classList.add('active');
+            activeEdges.add(eid);
+            if(id === endNodeId) validate();
+        }
+    }
+
+    function getEdgeId(n1, n2) {
+        let [x1, y1] = n1.split('-').slice(1).map(Number), [x2, y2] = n2.split('-').slice(1).map(Number);
+        return y1 === y2 ? `h-${Math.min(x1, x2)}-${y1}` : `v-${x1}-${Math.min(y1, y2)}`;
+    }
+
+    function validate() {
+        let success = true;
+        for(let id in triangleData) {
+            let [_, x, y] = id.split('-').map(Number);
+            let edges = [`h-${x}-${y}`, `h-${x}-${y+1}`, `v-${x}-${y}`, `v-${x+1}-${y}`];
+            if(edges.filter(e => activeEdges.has(e)).length !== triangleData[id]) { success = false; break; }
+        }
+
+        const msg = document.getElementById('message');
+        if(success) {
+            msg.innerText = "CLEAR!"; msg.style.color = "#4ade80";
+            document.querySelectorAll('.active').forEach(el => { el.style.backgroundColor = "#4ade80"; el.style.boxShadow = "0 0 15px #4ade80"; });
+            isGameOver = true;
+        } else {
+            msg.innerText = "FAILED..."; msg.style.color = "#f87171";
+            document.querySelectorAll('.edge.active').forEach(el => { el.style.backgroundColor = "#f87171"; el.style.boxShadow = "none"; });
+        }
+    }
+
+    // 4. 便利機能
+    function toggleAnswer() {
+        showingAnswer = !showingAnswer;
+        correctEdges.forEach(eid => {
+            const el = document.getElementById(eid);
+            if(showingAnswer) el.classList.add('ans-active');
+            else el.classList.remove('ans-active');
+        });
+    }
+
+    function clearJudgeStyles() {
+        document.getElementById('message').innerText = "";
+        document.querySelectorAll('.active').forEach(el => { el.style.backgroundColor = ""; el.style.boxShadow = ""; });
+    }
+
+    function resetPath() {
+        path = []; activeEdges.clear(); isGameOver = false; clearJudgeStyles();
+        document.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+    }
+
+    function startNewGame() {
+        generatePuzzleData(); initBoard(); resetPath();
+    }
+
+    startNewGame();
+</script>
+</body>
+</html>
